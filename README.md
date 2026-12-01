@@ -47,10 +47,17 @@ A Connect IQ data field for the fenix 7X is in [`ConnectIQ/`](ConnectIQ/README.m
   intervals of the drive (average of the last 3 strokes); distance = speed integrated over time,
   power = 2.8 x speed^3. Without a reference monitor, K = 2.8 is a starting value: if you know a real
   distance, set `K_new = K_old x real / shown`.
-- `SENSOR_FLYWHEEL`: magnet(s) on the paddle/flywheel shaft as in the original ArduRower
-  (`MAGNETS_PER_ROUND`, see below). Gives real distance without calibration.
+- `SENSOR_FLYWHEEL` (default on this branch): magnet(s) on the paddle/flywheel shaft
+  (`MAGNETS_PER_ROUND`, default 2). Distance = pulses / (`MAGNETS_PER_ROUND` x `CLICKS_PER_METER_PER_MAGNET`);
+  0.789 is the WaterRower value, raise it if the pace feels too fast.
+  Stroke detection compares each pulse interval with the interval of the same magnet one revolution
+  earlier (uneven magnet spacing cancels out): a stroke is counted when the flywheel speeds up by more
+  than `FLY_ACCEL_PCT` (6 %) per revolution, at most once per `FLY_LOCKOUT_PCT` (50 %) of the last stroke
+  period (min `FLY_LOCKOUT_MIN_MS`). Stroke rate = average of the last 3 strokes.
+  Replay tested on a Skandika log (2 magnets) at 17, 25 and 36 spm.
 
-`tools/replay_pulse_log.py <log>` replays a raw pulse log (`PULSE_LOG 1`) through the pulley logic on a PC.
+`tools/replay_pulse_log.py <log>` (pulley) and `tools/replay_flywheel_log.py <log> [magnets] [accel_pct]` (flywheel)
+replay a raw pulse log (`PULSE_LOG 1`) through the firmware logic on a PC.
 
 ## Options (top of the sketch)
 - `MAGNETS_PER_ROUND` (default 4): magnets on the rotor = reed pulses per revolution. Meters per pulse

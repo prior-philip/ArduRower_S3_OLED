@@ -202,7 +202,7 @@ volatile unsigned long lastActivityMs = 0;   // last sensor pulse, for idle deep
 //                  catch and the boat speed is estimated from the handle speed during the drive.
 #define SENSOR_FLYWHEEL 0
 #define SENSOR_PULLEY   1
-#define SENSOR_MODE SENSOR_PULLEY
+#define SENSOR_MODE SENSOR_FLYWHEEL
 
 // -- pulley mode settings
 #define PULLEY_DIAMETER_CM   11.0f  // strap runs over this pulley, 1 magnet = 1 pulse per turn
@@ -216,12 +216,20 @@ volatile unsigned long lastActivityMs = 0;   // last sensor pulse, for idle deep
 // ---- Rotor magnets (flywheel mode) ---------------------------------------
 // Number of magnets per flywheel/rotor revolution (= reed pulses per revolution).
 // The original firmware was built for 4 magnets (Ratio 3.156 = 4 x 0.789 clicks per meter).
-#define MAGNETS_PER_ROUND 4
+#define MAGNETS_PER_ROUND 2
 #define CLICKS_PER_METER_PER_MAGNET 0.789f
 const float Ratio = MAGNETS_PER_ROUND * CLICKS_PER_METER_PER_MAGNET;   // clicks per meter
 // Stroke detection scales with the pulse rate: original values 20 (4 magnets) / 3 (1 magnet)
 #define STROKE_ACCEL_THRESHOLD ((MAGNETS_PER_ROUND) == 1 ? 3 : 5 * (MAGNETS_PER_ROUND))
-#define STROKE_PUFFER (5 * (MAGNETS_PER_ROUND))                     // clicks to ignore after a stroke
+#define STROKE_PUFFER (5 * (MAGNETS_PER_ROUND))                     // clicks to ignore after a stroke (legacy calcrpm)
+
+// Flywheel stroke detection: each pulse interval is compared with the interval of the SAME
+// magnet one revolution earlier (so uneven magnet spacing cancels out). A stroke (drive) is
+// counted when the flywheel speeds up by more than FLY_ACCEL_PCT % per revolution.
+#define FLY_ACCEL_PCT          6     // tested 4..10 % on a Skandika log with 2 magnets
+#define FLY_LOCKOUT_PCT        50    // no new stroke within this % of the last stroke period
+#define FLY_LOCKOUT_MIN_MS     900   // ... and never within this time (max ~66 spm)
+#define FLY_FIRST_LOCKOUT_MS   1400  // lockout after the first stroke from standstill
 
 // ---- Raw pulse logging --------------------------------------------------
 // 1 = print every raw reed edge (before debouncing) over USB serial as
@@ -819,6 +827,76 @@ void IRAM_ATTR calcrpm() {
   old_rpm = rpm;
 }
 
+#if SENSOR_MODE == SENSOR_FLYWHEEL
+// ---- flywheel mode stroke detection (integer only: runs in the GPIO interrupt) ----
+volatile uint32_t fLastPulseMs = 0;
+volatile uint32_t fLastStrokeMs = 0;
+volatile uint32_t fLastPeriod = 0;           // ms between the last two strokes, 0 = none
+volatile uint32_t fIv[MAGNETS_PER_ROUND];    // last revolution of pulse intervals
+volatile uint8_t  fIvIdx = 0, fIvCnt = 0;
+volatile uint32_t fPeriods[3];               // last stroke periods
+volatile uint8_t  fPeriodIdx = 0, fPeriodCnt = 0;
+float flywheelSpm = 0;                       // updated 1x/s in the main loop
+
+void IRAM_ATTR flywheelPulse() {
+  uint32_t t = millis();
+  uint32_t iv = t - fLastPulseMs;
+  fLastPulseMs = t;
+  if (iv > 3000) {                           // flywheel was standing: start over
+    fIvCnt = 0;
+    fIvIdx = 0;
+    return;
+  }
+  // fIv[fIvIdx] is the oldest entry = interval of the same magnet one revolution ago
+  uint32_t prev = (fIvCnt >= MAGNETS_PER_ROUND) ? fIv[fIvIdx] : 0;
+  fIv[fIvIdx] = iv;
+  fIvIdx = (fIvIdx + 1) % MAGNETS_PER_ROUND;
+  if (fIvCnt < MAGNETS_PER_ROUND) fIvCnt++;
+
+  uint32_t since = t - fLastStrokeMs;
+  uint32_t lock;
+  if (fLastStrokeMs == 0 || fLastPeriod == 0) lock = FLY_FIRST_LOCKOUT_MS;
+  else lock = max((uint32_t)FLY_LOCKOUT_MIN_MS, fLastPeriod * FLY_LOCKOUT_PCT / 100);
+
+  if (prev > iv && (prev - iv) * 100 > iv * FLY_ACCEL_PCT && (fLastStrokeMs == 0 || since >= lock)) {
+    if (fLastStrokeMs != 0 && since < 6000) {
+      fLastPeriod = since;
+      fPeriods[fPeriodIdx] = since;
+      fPeriodIdx = (fPeriodIdx + 1) % 3;
+      if (fPeriodCnt < 3) fPeriodCnt++;
+    } else {
+      fLastPeriod = 0;                       // first stroke after a pause
+    }
+    fLastStrokeMs = t;
+    strokes++;
+  }
+}
+
+// 1x per second: stroke rate = average of the last 3 stroke periods
+void flywheelUpdate() {
+  uint32_t per = 0;
+  uint8_t np = fPeriodCnt;
+  for (uint8_t i = 0; i < np; i++) per += fPeriods[i];
+  if (np) per /= np;
+  uint32_t since = millis() - fLastStrokeMs;
+  uint32_t timeout = (per > 0) ? max((uint32_t)3000, 2 * per) : 3000;
+  if (fLastStrokeMs != 0 && since < timeout) {
+    flywheelSpm = (per > 0) ? 60000.0f / per : 0;
+  } else {                                   // no strokes: forget the history
+    flywheelSpm = 0;
+    fPeriodCnt = 0;
+    fLastPeriod = 0;
+  }
+}
+
+void flywheelReset() {
+  fLastStrokeMs = 0;
+  fLastPeriod = 0;
+  fPeriodCnt = 0;
+  flywheelSpm = 0;
+}
+#endif
+
 #if SENSOR_MODE == SENSOR_PULLEY
 // ---- pulley mode stroke detection (integer only: runs in the GPIO interrupt) ----
 volatile uint32_t pLastPulseMs = 0;
@@ -942,7 +1020,7 @@ void IRAM_ATTR rowerinterrupt() {
 #if SENSOR_MODE == SENSOR_PULLEY
     pulleyPulse();
 #else
-    calcrpm();
+    flywheelPulse();
 #endif
   } else {
     rotation = 0;
@@ -1146,6 +1224,8 @@ void reset() {
   mps_RA.clear();
 #if SENSOR_MODE == SENSOR_PULLEY
   pulleyReset();
+#else
+  flywheelReset();
 #endif
   trend = 0;
   resetTimer = 0;
@@ -1323,7 +1403,8 @@ void rowing() {
 #if SENSOR_MODE == SENSOR_PULLEY
       spm = pulleySpm;
 #else
-      spm = stm_RA.getAverage()*60;
+      flywheelUpdate();
+      spm = flywheelSpm;
 #endif
 
       // connecting
