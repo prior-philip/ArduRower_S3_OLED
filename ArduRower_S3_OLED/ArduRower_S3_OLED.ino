@@ -34,7 +34,7 @@
 // Oled Display: SH1107 128x128 on I2C (same module/wiring as AirSuspension)
 #define I2C_SDA_PIN   8
 #define I2C_SCL_PIN   9
-#define DISPLAY_ROTATION U8G2_R1   // AirSuspension uses R1; R0 / R2 / R3 rotate the screen
+#define DISPLAY_ROTATION U8G2_R0   // AirSuspension uses R1; R0 / R2 / R3 rotate the screen
 #define SCREEN_W 128
 #define SCREEN_H 128
 U8G2_SH1107_SEEED_128X128_F_HW_I2C u8g2(DISPLAY_ROTATION, U8X8_PIN_NONE);
@@ -45,7 +45,7 @@ U8G2_SH1107_SEEED_128X128_F_HW_I2C u8g2(DISPLAY_ROTATION, U8X8_PIN_NONE);
 #define IDLE_SLEEP_MS  300000UL    // deep sleep after this long without pulses (5 min), BLE connected or not
 
 // CPU clock in MHz. 80 is the lowest the ESP32-S3 can run with BLE active (default would be 240).
-#define CPU_MHZ 80
+#define CPU_MHZ 240
 
 // Screen refresh intervals: while rowing only the CPU clock is reduced (normal refresh),
 // once idle (no pulse for IDLE_DETECT_MS) the refresh is reduced to once per second.
@@ -189,6 +189,12 @@ unsigned long battPreviousTime=0;
 /*-----------------SETUP--PINS-----------------------------*/
 const int ROWERINPUT = 2; // the input pin where the waterrower sensor is connected
 const int BUTTONSPIN = 0;   // BOOT button on the S3-Zero (active LOW)
+// Magnet detection LED
+#define LED_PIN 10
+#define LED_PULSE_MS 50
+
+volatile uint32_t ledLastPulseMs = 0;
+volatile bool ledOn = false;
 volatile unsigned long lastActivityMs = 0;   // last sensor pulse, for idle deep sleep
 
 /*-----------------CONSTANTS-------------------------------*/
@@ -206,7 +212,7 @@ volatile unsigned long lastActivityMs = 0;   // last sensor pulse, for idle deep
 
 // -- pulley mode settings
 #define PULLEY_DIAMETER_CM   11.0f  // strap runs over this pulley, 1 magnet = 1 pulse per turn
-#define SPEED_FACTOR_K       2.8f   // boat speed [m/s] = K x handle speed during the drive. Calibrate:
+#define SPEED_FACTOR_K       2.0f   // boat speed [m/s] = K x handle speed during the drive. Calibrate:
                                     // K_new = K_old x (real distance / shown distance)
 #define STROKE_GAP_MIN_MS    400    // a pulse gap must be at least this long ...
 #define STROKE_GAP_PCT       160    // ... and this % of the median pulse interval to start a stroke
@@ -236,7 +242,7 @@ const float Ratio = MAGNETS_PER_ROUND * CLICKS_PER_METER_PER_MAGNET;   // clicks
 //   E,<micros>,<level>      level 0 = contact closed (magnet at the switch), 1 = open
 // to analyse the pulse pattern (e.g. magnet on the deflection pulley). Capture with the
 // Arduino Serial Monitor (115200) or any terminal and save to a file.
-#define PULSE_LOG 0
+#define PULSE_LOG 1
 #define PULSE_LOG_SIZE 512                 // ring buffer entries (edges between two prints)
 
 // ---- Simulation (demo mode) ----------------------------------------------
@@ -738,6 +744,7 @@ void row_start() {
   lastActivityMs = millis();
   unsigned long pressStart = 0;
   while (clicks == 0) {
+    updateMagnetLED();
     pulseLogFlush();
     if (idleTooLong()) goToSleep();
     if (digitalRead(BUTTONSPIN) == LOW) {          // long press BOOT -> demo mode
@@ -1015,6 +1022,11 @@ void IRAM_ATTR rowerinterrupt() {
       trigger = 1;
     }*/
   if (rotation == 0){ // prevents double-count due to switch activating twice on the magnet passing once
+  // Trigger LED pulse on valid magnet detection: switch on here, off in updateMagnetLED()
+    ledLastPulseMs = millis();
+    ledOn = true;
+    digitalWrite(LED_PIN, HIGH);
+
     clicks++;
     rotation = 1;
 #if SENSOR_MODE == SENSOR_PULLEY
@@ -1322,8 +1334,20 @@ void drawRowingScreen() {
   u8g2.sendBuffer();
 }
 
-void setup() {
 
+// LED lights on Magnet detection: switched on in the interrupt, switched off here after LED_PULSE_MS
+void updateMagnetLED() {
+  noInterrupts();                      // a new pulse must not arrive between the check and the switch-off
+  if (ledOn && (uint32_t)(millis() - ledLastPulseMs) >= LED_PULSE_MS) {
+    ledOn = false;
+    digitalWrite(LED_PIN, LOW);
+  }
+  interrupts();
+}
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
   setCpuFrequencyMhz(CPU_MHZ);   // save battery: nothing here needs more than 80 MHz
 
   bool wokeFromSleep = (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0);
@@ -1381,6 +1405,7 @@ void setup() {
 
 void rowing() {
   while (read_LCD_buttons() != btnLEFT) {
+    updateMagnetLED();
     // prints the variable parameter as selected by keypad
     // variableParameter();
 
