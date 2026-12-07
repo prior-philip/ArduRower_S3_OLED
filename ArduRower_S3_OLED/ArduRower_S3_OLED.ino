@@ -190,8 +190,8 @@ unsigned long battPreviousTime=0;
 const int ROWERINPUT = 2; // the input pin where the waterrower sensor is connected
 const int BUTTONSPIN = 0;   // BOOT button on the S3-Zero (active LOW)
 // Magnet detection LED
-#define LED_PIN 10
-#define LED_PULSE_MS 50
+#define LED_PIN 7
+#define LED_PULSE_MS 10
 
 volatile uint32_t ledLastPulseMs = 0;
 volatile bool ledOn = false;
@@ -223,7 +223,7 @@ volatile unsigned long lastActivityMs = 0;   // last sensor pulse, for idle deep
 // Number of magnets per flywheel/rotor revolution (= reed pulses per revolution).
 // The original firmware was built for 4 magnets (Ratio 3.156 = 4 x 0.789 clicks per meter).
 #define MAGNETS_PER_ROUND 2
-#define CLICKS_PER_METER_PER_MAGNET 0.789f
+#define CLICKS_PER_METER_PER_MAGNET 0.5f //0.789f
 const float Ratio = MAGNETS_PER_ROUND * CLICKS_PER_METER_PER_MAGNET;   // clicks per meter
 // Stroke detection scales with the pulse rate: original values 20 (4 magnets) / 3 (1 magnet)
 #define STROKE_ACCEL_THRESHOLD ((MAGNETS_PER_ROUND) == 1 ? 3 : 5 * (MAGNETS_PER_ROUND))
@@ -243,7 +243,7 @@ const float Ratio = MAGNETS_PER_ROUND * CLICKS_PER_METER_PER_MAGNET;   // clicks
 // to analyse the pulse pattern (e.g. magnet on the deflection pulley). Capture with the
 // Arduino Serial Monitor (115200) or any terminal and save to a file.
 #define PULSE_LOG 1
-#define PULSE_LOG_SIZE 512                 // ring buffer entries (edges between two prints)
+#define PULSE_LOG_SIZE 1                 // ring buffer entries (edges between two prints)
 
 // ---- Simulation (demo mode) ----------------------------------------------
 // Hold the BOOT button for 1 s on the "Waiting for start" screen to feed the normal
