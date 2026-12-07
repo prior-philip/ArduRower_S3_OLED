@@ -193,8 +193,10 @@ const int BUTTONSPIN = 0;   // BOOT button on the S3-Zero (active LOW)
 #define LED_PIN 7
 #define LED_PULSE_MS 10
 
-volatile uint32_t ledLastPulseMs = 0;
-volatile bool ledOn = false;
+// The LED runs in its own FreeRTOS task: the interrupt only wakes the task, the task switches
+// the LED on, waits exactly LED_PULSE_MS (1 ms resolution) and switches it off again -
+// independent of how long a pass of the main loop takes.
+TaskHandle_t ledTaskHandle = nullptr;
 volatile unsigned long lastActivityMs = 0;   // last sensor pulse, for idle deep sleep
 
 /*-----------------CONSTANTS-------------------------------*/
@@ -744,7 +746,6 @@ void row_start() {
   lastActivityMs = millis();
   unsigned long pressStart = 0;
   while (clicks == 0) {
-    updateMagnetLED();
     pulseLogFlush();
     if (idleTooLong()) goToSleep();
     if (digitalRead(BUTTONSPIN) == LOW) {          // long press BOOT -> demo mode
@@ -1022,10 +1023,16 @@ void IRAM_ATTR rowerinterrupt() {
       trigger = 1;
     }*/
   if (rotation == 0){ // prevents double-count due to switch activating twice on the magnet passing once
-  // Trigger LED pulse on valid magnet detection: switch on here, off in updateMagnetLED()
-    ledLastPulseMs = millis();
-    ledOn = true;
-    digitalWrite(LED_PIN, HIGH);
+  // Trigger LED pulse on valid magnet detection (wakes ledTask)
+    if (ledTaskHandle) {
+      if (xPortInIsrContext()) {                 // real reed pulse: GPIO interrupt
+        BaseType_t woken = pdFALSE;
+        vTaskNotifyGiveFromISR(ledTaskHandle, &woken);
+        if (woken) portYIELD_FROM_ISR(woken);
+      } else {                                   // demo mode: called from the esp_timer task
+        xTaskNotifyGive(ledTaskHandle);
+      }
+    }
 
     clicks++;
     rotation = 1;
@@ -1335,19 +1342,20 @@ void drawRowingScreen() {
 }
 
 
-// LED lights on Magnet detection: switched on in the interrupt, switched off here after LED_PULSE_MS
-void updateMagnetLED() {
-  noInterrupts();                      // a new pulse must not arrive between the check and the switch-off
-  if (ledOn && (uint32_t)(millis() - ledLastPulseMs) >= LED_PULSE_MS) {
-    ledOn = false;
+// LED pulse task: one pulse of LED_PULSE_MS per magnet detection
+void ledTask(void *) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);     // wait for the next magnet pulse
+    digitalWrite(LED_PIN, HIGH);
+    vTaskDelay(pdMS_TO_TICKS(LED_PULSE_MS));
     digitalWrite(LED_PIN, LOW);
   }
-  interrupts();
 }
 
 void setup() {
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);
+  xTaskCreate(ledTask, "led", 2048, nullptr, 5, &ledTaskHandle);
   setCpuFrequencyMhz(CPU_MHZ);   // save battery: nothing here needs more than 80 MHz
 
   bool wokeFromSleep = (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0);
@@ -1405,7 +1413,6 @@ void setup() {
 
 void rowing() {
   while (read_LCD_buttons() != btnLEFT) {
-    updateMagnetLED();
     // prints the variable parameter as selected by keypad
     // variableParameter();
 
