@@ -1174,6 +1174,12 @@ void stopSimulation() {
   SerialDebug.println("Simulation OFF");
 }
 
+// average strokes/min since start (guarded: millis() - start can be 0 right after reset())
+long calcStm() {
+  unsigned long el = millis() - start;
+  return (el > 0) ? (long)((strokes * 60000UL) / el) : 0;
+}
+
 //calculate and return meters per second
 float calcmetersmin() {
 #if SENSOR_MODE == SENSOR_PULLEY
@@ -1184,11 +1190,11 @@ float calcmetersmin() {
   pulleyUpdate();
   metersF += pulleyMs * dt;
   meters = (int)metersF;
-  stm = (strokes * 60000) / (millis() - start);
+  stm = calcStm();
   return pulleyMs;
 #endif
   meters = clicks / Ratio;
-  stm = (strokes*60000)/(millis()-start);
+  stm = calcStm();
   mps_RA.addValue((clicks - clicks_old) / Ratio);
   //float x = (clicks - clicks_old) / Ratio;
   float x = mps_RA.getAverage(); // use of floating average emulates the momentum of a boat
@@ -1229,7 +1235,7 @@ void reset() {
   old_split = 0;
   split_time = 0;
   Ms = 0;
-  timer1 = 0;
+  timer1 = millis();   // first 1 s calculation one second after the start (was 0 -> ran immediately)
   timer2 = 0;
   start = millis();
   movingMs = 0;
