@@ -28,10 +28,14 @@ With `PULSE_LOG 1` every raw reed edge (before debouncing) is printed over USB s
 `E,<micros>,<level>` (0 = contact closed, 1 = open). Used to analyse the pulse pattern, e.g. with the
 magnet on the deflection pulley. Set to 0 for normal use.
 
-## Timer
-The elapsed time pauses while m/s or strokes/min is zero (below 0.05 m/s / 1 spm) and resumes when both are
-non-zero again. The averages sent over BLE use this moving time too. Because m/s and strokes/min are rolling
-averages, the timer stops a few seconds after the last stroke (about 7 s) and starts about 1-2 s after the first.
+## Timer and display
+- Rowing time runs only while m/s and strokes/min are both non-zero. While paused, the display shows a
+  **pause timer** instead (inverted, white box): time since the current pause started, from 0 for every
+  pause. When rowing resumes, the rowing time continues. BLE always sends the rowing (moving) time.
+  The pause is detected a few seconds after the last stroke (when the stroke rate times out).
+- Rows: meters, m/s, strokes/min, strokes in this session.
+- Turn dot (top right) toggles filled/hollow on every full turn (`MAGNETS_PER_ROUND` pulses on the
+  flywheel, every pulse on the pulley); it is sent to the display on its own 8x8 tile right away.
 
 ## Garmin data field
 A Connect IQ data field for the fenix 7X is in [`ConnectIQ/`](ConnectIQ/README.md).

@@ -265,6 +265,8 @@ RunningAverage battery_RA(40);
 /*-----------------VARIABLES-----------------------------*/
 long start;
 unsigned long movingMs = 0;   // elapsed time that only runs while rowing (paused when m/s or spm is zero)
+bool rowingActive = false;    // false = paused: the display shows the pause timer instead
+unsigned long pauseStartMs = 0;
 float rounds;
 volatile unsigned long click_time = 0;
 volatile unsigned long last_click_time = 0;
@@ -1239,6 +1241,8 @@ void reset() {
   timer2 = 0;
   start = millis();
   movingMs = 0;
+  rowingActive = false;
+  pauseStartMs = millis();
   old_split = millis();
   strokes = 0;
   old_strokes = 0;
@@ -1290,24 +1294,60 @@ int read_LCD_buttons()
 void updateMovingTime() {
   static unsigned long lastMs = 0;
   unsigned long now = millis();
-  if (lastMs != 0 && Ms >= 0.05f && spm >= 1.0f) movingMs += now - lastMs;   // NaN compares false -> paused
+  bool moving = (Ms >= 0.05f && spm >= 1.0f);                  // NaN compares false -> paused
+  if (lastMs != 0 && moving) movingMs += now - lastMs;
+  if (!moving && rowingActive) pauseStartMs = now;              // a new pause starts: pause timer from 0
+  rowingActive = moving;
   lastMs = now;
 }
 
 // Elapsed time as m:ss (or h:mm once past an hour), as in the original
-void formatElapsed(char *out, size_t n) {
-  unsigned long t = movingMs / 1000UL;
+void formatElapsed(char *out, size_t n, unsigned long ms) {
+  unsigned long t = ms / 1000UL;
   unsigned h = t / 3600UL, m = (t % 3600UL) / 60UL, sec = t % 60UL;
   if (h > 0) snprintf(out, n, "%u:%02u", h, m);
   else       snprintf(out, n, "%02u:%02u", m, sec);
 }
 
+// ---- turn dot: toggles filled/hollow on every full turn (flywheel: MAGNETS_PER_ROUND pulses,
+//      pulley: every pulse). Redrawn on its own tile so it keeps up with fast turns.
+#if SENSOR_MODE == SENSOR_PULLEY
+#define PULSES_PER_TURN 1
+#else
+#define PULSES_PER_TURN MAGNETS_PER_ROUND
+#endif
+#define DOT_X 123
+#define DOT_Y 4
+uint32_t turnsShown = 0xFFFFFFFF;
+
+void drawTurnDot(bool filled) {
+  u8g2.setDrawColor(0);
+  u8g2.drawBox(120, 0, 8, 8);                // clear the 8x8 tile (top right)
+  u8g2.setDrawColor(1);
+  if (filled) u8g2.drawDisc(DOT_X, DOT_Y, 3);
+  else        u8g2.drawCircle(DOT_X, DOT_Y, 3);
+}
+
+// sends only the 8x8 tile of the dot; tile position in display memory depends on the rotation
+void updateTurnDot() {
+  uint32_t turns = (uint32_t)clicks / PULSES_PER_TURN;
+  if (turns == turnsShown) return;
+  turnsShown = turns;
+  drawTurnDot(turns & 1);
+  uint8_t tx = 15, ty = 0;                                        // U8G2_R0
+  if (DISPLAY_ROTATION == U8G2_R1)      { tx = 15; ty = 15; }
+  else if (DISPLAY_ROTATION == U8G2_R2) { tx = 0;  ty = 15; }
+  else if (DISPLAY_ROTATION == U8G2_R3) { tx = 0;  ty = 0;  }
+  u8g2.updateDisplayArea(tx, ty, 1, 1);
+}
+
 // 128x128 layout (rows are right-aligned values with a small label on the left)
-//   y   0..  3  battery bar (only if ENABLE_BATTERY)
-//   y   9.. 41  elapsed time (large, centred)
-//   y  44.. 68  meters
-//   y  72.. 96  m/s
-//   y 100..124  strokes/min
+//   y   0..  3  battery bar (only if ENABLE_BATTERY), turn dot top right
+//   y   1.. 29  rowing time, or the pause timer (inverted) while paused
+//   y  32.. 52  meters
+//   y  57.. 77  m/s
+//   y  82..102  strokes/min
+//   y 107..127  strokes in this session
 void drawRowingScreen() {
   char buf[16];
 
@@ -1319,30 +1359,47 @@ void drawRowingScreen() {
   }
 
 #if ENABLE_BATTERY
-  int bat = constrain((int)battery_RA.getAverage(), 0, 127);
-  u8g2.drawFrame(0, 0, SCREEN_W, 4);
+  int bat = constrain((int)battery_RA.getAverage(), 0, 127) * 116 / 127;   // leave room for the dot
+  u8g2.drawFrame(0, 0, 117, 4);
   u8g2.drawBox(0, 0, bat + 1, 4);
 #endif
 
-  // elapsed time
-  u8g2.setFont(u8g2_font_logisoso32_tn);
-  formatElapsed(buf, sizeof(buf));
-  drawCentered(41, buf);
+  // rowing time, or time since the pause started (white box, black digits)
+  u8g2.setFont(u8g2_font_logisoso28_tn);
+  if (rowingActive) {
+    formatElapsed(buf, sizeof(buf), movingMs);
+    drawCentered(29, buf);
+  } else {
+    formatElapsed(buf, sizeof(buf), millis() - pauseStartMs);
+    int w = u8g2.getStrWidth(buf);
+    int x = (SCREEN_W - w) / 2;
+    u8g2.drawBox(x - 3, 0, w + 6, 31);
+    u8g2.setDrawColor(0);
+    u8g2.drawStr(x, 29, buf);
+    u8g2.setDrawColor(1);
+  }
 
   // labels
   u8g2.setFont(u8g2_font_helvB08_tr);
-  u8g2.drawStr(2, 68, "meters");
-  u8g2.drawStr(2, 96, "m/s");
-  u8g2.drawStr(2, 124, "st/min");
+  u8g2.drawStr(2, 52, "meters");
+  u8g2.drawStr(2, 77, "m/s");
+  u8g2.drawStr(2, 102, "st/min");
+  u8g2.drawStr(2, 127, "strokes");
 
   // values
-  u8g2.setFont(u8g2_font_logisoso24_tn);
+  u8g2.setFont(u8g2_font_logisoso20_tn);
   snprintf(buf, sizeof(buf), "%d", (int)meters);
-  drawRight(SCREEN_W - 2, 68, buf);
+  drawRight(SCREEN_W - 2, 52, buf);
   snprintf(buf, sizeof(buf), "%.2f", (double)Ms);
-  drawRight(SCREEN_W - 2, 96, buf);
+  drawRight(SCREEN_W - 2, 77, buf);
   snprintf(buf, sizeof(buf), "%d", (int)round((spm + old_spm) / 2));
-  drawRight(SCREEN_W - 2, 124, buf);
+  drawRight(SCREEN_W - 2, 102, buf);
+  snprintf(buf, sizeof(buf), "%d", (int)strokes);
+  drawRight(SCREEN_W - 2, 127, buf);
+
+  // turn dot (also redrawn on its own by updateTurnDot)
+  turnsShown = (uint32_t)clicks / PULSES_PER_TURN;
+  drawTurnDot(turnsShown & 1);
 
   u8g2.sendBuffer();
 }
@@ -1512,6 +1569,7 @@ void rowing() {
     
     updateMovingTime();
     pulseLogFlush();
+    updateTurnDot();
 
     static unsigned long lastDrawMs = 0;
     if (millis() - lastDrawMs >= (rowerIdle() ? DISPLAY_REFRESH_IDLE_MS : DISPLAY_REFRESH_ROWING_MS)) {
