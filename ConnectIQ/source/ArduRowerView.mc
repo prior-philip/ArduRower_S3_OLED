@@ -97,11 +97,9 @@ class ArduRowerView extends WatchUi.DataField {
         var h = dc.getHeight();
         var flags = getObscurityFlags();
         if (w >= 180 && h >= 180) {
-            _drawFull(dc, w, h);
-        } else if (w >= 180 && h >= 90) {
-            _drawHalf(dc, w, h, flags, fg);
+            _drawFull(dc, w, h);                 // 1-field layout: all values
         } else {
-            _drawSmall(dc, w, h, flags);
+            _drawSmall(dc, w, h, flags);         // every other slot: one value, chosen by position
         }
     }
 
@@ -185,33 +183,30 @@ class ArduRowerView extends WatchUi.DataField {
         dc.drawText(cx, top + lblH + avail / 2, font, text, cc);
     }
 
-    // which value a small slot shows, from its position on the screen
-    //   top -> time, middle -> pace, bottom -> stroke rate
-    //   quadrants: top-left time, top-right meters, bottom-left spm, bottom-right watts
-    hidden function _smallValue(flags as Number) as Number {
+    // which value a slot shows, from its position (obscurity flags) and height
+    //   2 fields (half-screen slots):  top: rowing time | bottom: strokes/min
+    //   3 fields:  top: rowing time | middle: strokes/min | bottom: strokes
+    //   4 fields:  top: rowing time | middle left: meters | middle right: strokes/min | bottom: strokes
+    hidden function _smallValue(flags as Number, h as Number) as Number {
         var t = (flags & WatchUi.OBSCURE_TOP) != 0;
         var b = (flags & WatchUi.OBSCURE_BOTTOM) != 0;
         var l = (flags & WatchUi.OBSCURE_LEFT) != 0;
         var r = (flags & WatchUi.OBSCURE_RIGHT) != 0;
-        var leftOnly = l && !r;
-        var rightOnly = r && !l;
+        var half = h >= 115;                     // half of the 280 px screen (2-field layout)
         if (t && !b) {
-            return rightOnly ? V_DIST : V_TIME;
+            return V_TIME;                       // top slot in every layout
         }
         if (b && !t) {
-            return rightOnly ? V_POWER : V_SPM;
+            return half ? V_SPM : V_STROKES;     // bottom: 2 fields -> spm, 3/4 fields -> strokes
         }
-        if (leftOnly) {
-            return V_PACE;
+        if (l && !r) {
+            return V_DIST;                       // middle left (4 fields)
         }
-        if (rightOnly) {
-            return V_SPM;
-        }
-        return V_PACE;
+        return V_SPM;                            // middle (3 fields) / middle right (4 fields)
     }
 
     hidden function _drawSmall(dc as Graphics.Dc, w as Number, h as Number, flags as Number) as Void {
-        var id = _smallValue(flags);
+        var id = _smallValue(flags, h);
         var label = _label(id);
         var status = _status();
         if (status.length() > 0) {
@@ -224,34 +219,6 @@ class ArduRowerView extends WatchUi.DataField {
         }
         var bottomCut = ((flags & WatchUi.OBSCURE_BOTTOM) != 0 && (flags & WatchUi.OBSCURE_TOP) == 0) ? h / 8 : 0;
         _drawCell(dc, w / 2, inset, w, h - inset - bottomCut, label, _text(id));
-    }
-
-    // wide half-screen slot: 2x2 grid
-    //   top half:    time | meters  /  pace | spm
-    //   bottom half: pace | spm     /  watts | strokes
-    hidden function _drawHalf(dc as Graphics.Dc, w as Number, h as Number, flags as Number, fg as Number) as Void {
-        var bottomHalf = (flags & WatchUi.OBSCURE_BOTTOM) != 0 && (flags & WatchUi.OBSCURE_TOP) == 0;
-        var ids = bottomHalf ? [V_PACE, V_SPM, V_POWER, V_STROKES] : [V_TIME, V_DIST, V_PACE, V_SPM];
-
-        // round screen: the outer edge of a half is narrow, so leave some room there
-        var edge = h / 8;
-        var top = bottomHalf ? 0 : edge;
-        var rowH = (h - edge) / 2;
-        var cw = w * 36 / 100;
-        var xl = w * 32 / 100;
-        var xr = w * 68 / 100;
-
-        var status = _status();
-        for (var i = 0; i < 4; i++) {
-            var id = ids[i] as Number;
-            var label = _label(id);
-            if (i == 0 && status.length() > 0) {
-                label = status;
-            }
-            _drawCell(dc, (i % 2 == 0) ? xl : xr, top + (i / 2) * rowH, cw, rowH, label, _text(id));
-        }
-        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawLine(w / 2, top + 4, w / 2, top + 2 * rowH - 4);
     }
 
     // ---------------------------------------------------------------- helpers
