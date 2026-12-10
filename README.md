@@ -8,6 +8,34 @@ Port of https://github.com/zpukr/ArduRower (original: Heltec WiFi Kit 32 + SSD13
 - Library Manager: **U8g2**
 - Open `ArduRower_S3_OLED/ArduRower_S3_OLED.ino` (RunningAverage.h/.cpp stay in the same folder)
 
+## Compile and upload the firmware
+
+1. Install [Arduino IDE](https://www.arduino.cc/en/software) 2.x or 1.8.x and add Espressif's board support:
+   - Open **Preferences**.
+   - Add `https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json` to **Additional boards manager URLs**.
+   - Open **Boards Manager**, search for `esp32`, and install **esp32 by Espressif Systems** version **3.3.x**.
+2. Use **Tools** to configure:
+   - Board: **ESP32S3 Dev Module**.
+   - USB CDC On Boot: **Enabled**.
+   - Flash Mode: **QIO** (normally a suitable default).
+   - USB Mode: **Hardware CDC and JTAG**.
+   - Upload mode: **UART0 / Hardware CDC** if available for the selected board package.
+   - Port: select the serial port that appears when the ESP32-S3 is connected by USB.
+3. Open **Sketch > Include Library > Manage Libraries**, search for `U8g2`, and install the library.
+4. Open `ArduRower_S3_OLED/ArduRower_S3_OLED.ino` from this repository.
+5. Check the hardware options near the top of the sketch:
+   - The default OLED is SH1107 128x128 on I2C pins SDA=8 and SCL=9.
+   - `SENSOR_MODE` defaults to `SENSOR_FLYWHEEL`; change to `SENSOR_PULLEY` only for the pulley sensor setup.
+   - Set `ENABLE_BATTERY` to `1` and configure `BATPIN=1` only when the battery divider is fitted.
+   - Set `MAGNETS_PER_ROUND` to match the number of magnets on the flywheel.
+6. Select **Sketch > Verify/Compile**. Fix any compiler error about a missing board/BLE API before uploading.
+7. Connect the board while holding **BOOT** if it is not detected. Select the new serial port, then use **Upload**.
+8. On first boot, open **Tools > Serial Monitor** at `115200` baud. The OLED should show "ArduRower" and the board should advertise the BLE name configured by `BLE_SERVICE_NAME`.
+
+### Alternative: ready-made firmware
+
+Prebuilt `.bin` files are in [`firmware`](firmware). They may not match every sensor, OLED, battery, or board configuration. When in doubt, compile the sketch and check the constants for your hardware.
+
 ## Wiring (Waveshare ESP32-S3-Zero)
 | Function | GPIO |
 |---|---|
@@ -28,6 +56,43 @@ With `PULSE_LOG 1` every raw reed edge (before debouncing) is printed over USB s
 `E,<micros>,<level>` (0 = contact closed, 1 = open). Used to analyse the pulse pattern, e.g. with the
 magnet on the deflection pulley. Set to 0 for normal use.
 
+## Garmin Connect IQ watch app
+
+The app is in [`ConnectIQ`](ConnectIQ). It is a Connect IQ data field for the Garmin fenix 7X and connects to the ArduRower ESP32-S3 over BLE (FTMS Rower Data).
+
+### Install a prebuilt app
+
+1. Use a USB cable to connect the watch to a computer.
+2. Copy [`ConnectIQ/ARower.prg`](ConnectIQ/ARower.prg) to the watch's `GARMIN/APPS/` folder.
+3. Safely eject the watch.
+4. Start **Indoor Rowing** (or another compatible activity).
+5. Edit a data screen and add **Connect IQ data field > ArduRower S3**.
+6. On the rower, start rowing or use the firmware demo mode. The app should scan and connect to the BLE service `WR S4BL3`.
+
+The included `ARower.prg` is intended for devices compatible with the manifest. The manifest currently declares the Garmin fenix 7X (`fenix7x`).
+
+### Compile and install the app from source
+
+1. Install [Connect IQ SDK Manager](https://developer.garmin.com/connect-iq/sdk/) and install a current Connect IQ SDK.
+2. Install the **Monkey C** extension for Visual Studio Code.
+3. Open the `ConnectIQ` folder in VS Code.
+4. Generate a developer key in the Connect IQ SDK if requested, and keep the key in a safe location.
+5. In the Monkey C extension, run **Monkey C: Build for Device** and select `fenix7x`, or run the equivalent command for your target product.
+   - The project entry is `ConnectIQ/monkey.jungle`.
+   - Source files are in `ConnectIQ/source/` and resources are in `ConnectIQ/resources/`.
+6. Install the generated `.prg` to `GARMIN/APPS/` on the watch by USB, or use Garmin's Connect IQ simulator/test workflow for development.
+
+The simulator only supports BLE with a Nordic nRF52 dongle in the documented setup. BLE behavior should therefore be tested on the watch. Debug output from `System.println()` may appear in `GARMIN/APPS/LOGS/<name>.TXT` after creating an empty file with that name.
+
+### Using the watch app
+
+- The app scans for the FTMS service `0x1826` and also checks for the advertised name `WR S4BL3`.
+- Full-screen field: rowing time, meters, pace/500 m, strokes/min, watts, stroke count, and rower battery.
+- Start/stop in the activity controls the watch workout; the app reconnects to the rower automatically when possible.
+- Pace is displayed in seconds per 500 m. Standing still is reported as 65535 by the original implementation.
+
+Other watches: add their Connect IQ product ID to `manifest.xml` (for example, replace/add product entries alongside `fenix7x`).
+
 ## Timer and display
 - Rowing time runs only while m/s and strokes/min are both non-zero. While paused, the display shows a
   **pause timer** instead (inverted, white box): time since the current pause started, from 0 for every
@@ -38,55 +103,10 @@ magnet on the deflection pulley. Set to 0 for normal use.
   flywheel, every pulse on the pulley); it is sent to the display on its own 8x8 tile right away.
 
 ## Garmin data field
-A Connect IQ data field for the fenix 7X is in [`ConnectIQ/`](ConnectIQ/README.md).
+A Connect IQ data field for the fenix 7X is in [`ConnectIQ/`](ConnectIQ).
 
-## Sensor concept (`SENSOR_MODE`)
-- `SENSOR_PULLEY` (default): one magnet on the strap deflection pulley (`PULLEY_DIAMETER_CM`, 11 cm).
-  The pulley turns forward on the drive and back on the recovery, so a stroke shows as
-  3 drive pulses, a pause at the finish, 3 recovery pulses and a longer pause at the catch.
-  A stroke is counted at the first pulse after the catch pause (gap >= `STROKE_GAP_MIN_MS` and
-  >= `STROKE_GAP_PCT` % of the median pulse interval, not earlier than `STROKE_LOCKOUT_PCT` % of the
-  last stroke). Stroke rate = average of the last 3 stroke periods.
-  Boat speed is **estimated**: `SPEED_FACTOR_K` x handle speed over the first `DRIVE_SPEED_INTERVALS`
-  intervals of the drive (average of the last 3 strokes); distance = speed integrated over time,
-  power = 2.8 x speed^3. Without a reference monitor, K = 2.8 is a starting value: if you know a real
-  distance, set `K_new = K_old x real / shown`.
-- `SENSOR_FLYWHEEL` (default on this branch): magnet(s) on the paddle/flywheel shaft
-  (`MAGNETS_PER_ROUND`, default 2). Distance = pulses / (`MAGNETS_PER_ROUND` x `CLICKS_PER_METER_PER_MAGNET`);
-  0.789 is the WaterRower value, raise it if the pace feels too fast.
-  Stroke detection compares each pulse interval with the interval of the same magnet one revolution
-  earlier (uneven magnet spacing cancels out): a stroke is counted when the flywheel speeds up by more
-  than `FLY_ACCEL_PCT` (6 %) per revolution, at most once per `FLY_LOCKOUT_PCT` (50 %) of the last stroke
-  period (min `FLY_LOCKOUT_MIN_MS`). Stroke rate = average of the last 3 strokes.
-  Replay tested on a Skandika log (2 magnets) at 17, 25 and 36 spm.
+![garmin](https://raw.githubusercontent.com/zpukr/ArduRower/main/garmin.jpg)
+![garmin_connect](https://raw.githubusercontent.com/zpukr/ArduRower/main/garmin_connect.jpg)
 
-`tools/replay_pulse_log.py <log>` (pulley) and `tools/replay_flywheel_log.py <log> [magnets] [accel_pct]` (flywheel)
-replay a raw pulse log (`PULSE_LOG 1`) through the firmware logic on a PC.
-
-## Options (top of the sketch)
-- `MAGNETS_PER_ROUND` (default 4): magnets on the rotor = reed pulses per revolution. Meters per pulse
-  and the stroke-detection thresholds scale with it (4 -> 3.156 pulses/m as in the original firmware).
-  Values other than 4 are scaled from the original 4-magnet/1-magnet settings and not tested on a rower.
-- Demo mode (in pulley mode it replays the recorded pulley pulse pattern): on the "Waiting for start" screen hold BOOT for 1 s. A simulated rower (`SIM_SPM` = 30 strokes/min,
-  about 3.7 m/s) feeds the normal chain, so display and BLE data to the watch/app can be checked without a rower.
-  "SIM" is shown top-left; any button press ends it. Allow ~20 s for the stroke rate average to settle.
-
-Screen rotation: `DISPLAY_ROTATION` (default U8G2_R1 like AirSuspension).
-
----
-
-# ArduRower
-The project was created on the basis of the ESP32 board (Heltec WiFi Kit 32 - cheap ESP32 board with OLED & LiPo battery interface) for equipping chinese clones of waterrower like Incline, XtremepowerUS, Hunter, Fit-On or DIY rowing machines with a 0.96-inch OLED screen and bluetooth interface. The device have emulates the work of the original WaterRower S4 equipped with a bluetooth comm module. Tested work with the **Coxswain** app, which allows to record and export your workouts to Garmin Connect and/or Strava, work with **Kinomap**, **HOLOFIT** and probably other applications that support the **FiTness Machine Service** protocol better known as **FTMS**. To connect to your rowing machine, you only need to attach two GND and GPIO2 wires to the RPM sensor (you can add 1kΩ resistor or similar on each wire for protection ESP32 board). You can also connect the battery to GPIO33 through a divider of two resistors: 220kΩ resistance connects to "+" of LiPo battery and GPIO33, 100kΩ resistance to GND and GPIO33
-
-![alt tag](https://raw.githubusercontent.com/zpukr/ArduRower/main/onrower.jpg)
-![alt tag](https://raw.githubusercontent.com/zpukr/ArduRower/main/heltec.jpg)
-![alt tag](https://raw.githubusercontent.com/zpukr/ArduRower/main/Coxswain.jpg)
-![alt tag](https://raw.githubusercontent.com/zpukr/ArduRower/main/kinomap.jpg)
-
-It is possible to write directly to the Garmin Connect using the Connect IQ DataField **ArduRower-IQ** https://apps.garmin.com/en-US/apps/0e10bae1-9753-4915-b856-040d0cbdd82a 
-
-![alt tag](https://raw.githubusercontent.com/zpukr/ArduRower/main/garmin.jpg)
-![alt tag](https://raw.githubusercontent.com/zpukr/ArduRower/main/garmin_connect.jpg)
-
-Rower side based on sketch **WaterRino**: https://github.com/adruino-io/waterrino                          
+Rower side based on sketch **WaterRino**: https://github.com/adrduino-io/waterrino
 Bluetooth side on sketch **WaterRower S4BL3 Bluetooth BLE for S4**: https://github.com/vibr77/wr_s4bl3_samd
