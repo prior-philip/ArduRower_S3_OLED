@@ -23,6 +23,7 @@ const V_DIST = 1;
 const V_PACE = 2;
 const V_SPM = 3;
 const V_POWER = 4;
+const V_STROKES = 5;
 
 class ArduRowerView extends WatchUi.DataField {
 
@@ -138,8 +139,11 @@ class ArduRowerView extends WatchUi.DataField {
         // stroke rate | power
         dc.drawText(xl, h * 69 / 100, lbl, "SPM", cc);
         dc.drawText(xr, h * 69 / 100, lbl, "WATT", cc);
-        dc.drawText(xl, h * 80 / 100, mid, _fmtSpm(_valF(_ble.strokeRate)), cc);
-        dc.drawText(xr, h * 80 / 100, mid, _fmtNum(_val(_ble.power)), cc);
+        dc.drawText(xl, h * 78 / 100, mid, _fmtSpm(_valF(_ble.strokeRate)), cc);
+        dc.drawText(xr, h * 78 / 100, mid, _fmtNum(_val(_ble.power)), cc);
+
+        // strokes in this session (bottom centre, where the round screen is narrow)
+        dc.drawText(cx, h * 92 / 100, Graphics.FONT_SMALL, _fmtNum(_val(_ble.strokeCount)) + " str", cc);
     }
 
     hidden function _label(id as Number) as String {
@@ -147,6 +151,7 @@ class ArduRowerView extends WatchUi.DataField {
         if (id == V_DIST) { return "METERS"; }
         if (id == V_SPM) { return "SPM"; }
         if (id == V_POWER) { return "WATT"; }
+        if (id == V_STROKES) { return "STROKES"; }
         return "/500M";
     }
 
@@ -155,6 +160,7 @@ class ArduRowerView extends WatchUi.DataField {
         if (id == V_DIST) { return _fmtNum(_val(_ble.distance)); }
         if (id == V_SPM) { return _fmtSpm(_valF(_ble.strokeRate)); }
         if (id == V_POWER) { return _fmtNum(_val(_ble.power)); }
+        if (id == V_STROKES) { return _fmtNum(_val(_ble.strokeCount)); }
         return _fmtTime(_val(_ble.pace));
     }
 
@@ -222,10 +228,10 @@ class ArduRowerView extends WatchUi.DataField {
 
     // wide half-screen slot: 2x2 grid
     //   top half:    time | meters  /  pace | spm
-    //   bottom half: pace | spm     /  watts | meters
+    //   bottom half: pace | spm     /  watts | strokes
     hidden function _drawHalf(dc as Graphics.Dc, w as Number, h as Number, flags as Number, fg as Number) as Void {
         var bottomHalf = (flags & WatchUi.OBSCURE_BOTTOM) != 0 && (flags & WatchUi.OBSCURE_TOP) == 0;
-        var ids = bottomHalf ? [V_PACE, V_SPM, V_POWER, V_DIST] : [V_TIME, V_DIST, V_PACE, V_SPM];
+        var ids = bottomHalf ? [V_PACE, V_SPM, V_POWER, V_STROKES] : [V_TIME, V_DIST, V_PACE, V_SPM];
 
         // round screen: the outer edge of a half is narrow, so leave some room there
         var edge = h / 8;
