@@ -188,10 +188,10 @@ class ArduRowerView extends WatchUi.DataField {
     //   3 fields:  top: rowing time | middle: strokes/min | bottom: strokes
     //   4 fields:  top: rowing time | middle left: meters | middle right: strokes/min | bottom: strokes
     hidden function _smallValue(flags as Number, h as Number) as Number {
-        var t = (flags & WatchUi.OBSCURE_TOP) != 0;
-        var b = (flags & WatchUi.OBSCURE_BOTTOM) != 0;
-        var l = (flags & WatchUi.OBSCURE_LEFT) != 0;
-        var r = (flags & WatchUi.OBSCURE_RIGHT) != 0;
+        var t = (flags & DataField.OBSCURE_TOP) != 0;
+        var b = (flags & DataField.OBSCURE_BOTTOM) != 0;
+        var l = (flags & DataField.OBSCURE_LEFT) != 0;
+        var r = (flags & DataField.OBSCURE_RIGHT) != 0;
         var half = h >= 115;                     // half of the 280 px screen (2-field layout)
         if (t && !b) {
             return V_TIME;                       // top slot in every layout
@@ -214,10 +214,10 @@ class ArduRowerView extends WatchUi.DataField {
         }
         // keep away from the round bezel at the top/bottom edge
         var inset = 0;
-        if ((flags & WatchUi.OBSCURE_TOP) != 0 && (flags & WatchUi.OBSCURE_BOTTOM) == 0) {
+        if ((flags & DataField.OBSCURE_TOP) != 0 && (flags & DataField.OBSCURE_BOTTOM) == 0) {
             inset = h / 8;
         }
-        var bottomCut = ((flags & WatchUi.OBSCURE_BOTTOM) != 0 && (flags & WatchUi.OBSCURE_TOP) == 0) ? h / 8 : 0;
+        var bottomCut = ((flags & DataField.OBSCURE_BOTTOM) != 0 && (flags & DataField.OBSCURE_TOP) == 0) ? h / 8 : 0;
         _drawCell(dc, w / 2, inset, w, h - inset - bottomCut, label, _text(id));
     }
 
