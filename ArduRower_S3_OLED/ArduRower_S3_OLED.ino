@@ -92,6 +92,8 @@ BLECharacteristic * pCharacteristic29;
 
 volatile bool deviceConnected = false;
 bool oldDeviceConnected = false;
+#define BT_BLINK_MS 500                      // Bluetooth symbol blink period while advertising
+int8_t btShown = -1;                         // what the symbol tile shows now: -1 unknown, 0 off, 1 on
 //uint32_t value = 0;
 //uint8_t txValue = 0;
 
@@ -704,6 +706,8 @@ void drawWaitingScreen() {
   u8g2.setFont(u8g2_font_helvB08_tr);
   drawCentered(108, "hold BOOT 1s: demo");
   drawCentered(121, "sleeps when idle");
+  btShown = btIconOn();
+  drawBtIcon(btShown);
   u8g2.sendBuffer();
 }
 
@@ -749,6 +753,12 @@ void row_start() {
   unsigned long pressStart = 0;
   while (clicks == 0) {
     pulseLogFlush();
+    updateBtIcon();
+    if (deviceConnected && !oldDeviceConnected) oldDeviceConnected = true;   // watch connected while waiting
+    if (!deviceConnected && oldDeviceConnected) {  // watch disconnected while waiting: advertise again
+      pServer->startAdvertising();
+      oldDeviceConnected = false;
+    }
     if (idleTooLong()) goToSleep();
     if (digitalRead(BUTTONSPIN) == LOW) {          // long press BOOT -> demo mode
       if (pressStart == 0) pressStart = millis();
@@ -1309,6 +1319,46 @@ void formatElapsed(char *out, size_t n, unsigned long ms) {
   else       snprintf(out, n, "%02u:%02u", m, sec);
 }
 
+// ---- partial display updates ---------------------------------------------------------------
+// The display buffer is stored unrotated: map a logical 8x8 tile (as seen on screen) to the
+// physical tile for updateDisplayArea().
+void physTile(uint8_t lx, uint8_t ly, uint8_t &tx, uint8_t &ty) {
+  if (DISPLAY_ROTATION == U8G2_R1)      { tx = 15 - ly; ty = lx; }
+  else if (DISPLAY_ROTATION == U8G2_R2) { tx = 15 - lx; ty = 15 - ly; }
+  else if (DISPLAY_ROTATION == U8G2_R3) { tx = ly;      ty = 15 - lx; }
+  else                                  { tx = lx;      ty = ly; }
+}
+
+void sendLogicalTile(uint8_t lx, uint8_t ly) {
+  uint8_t tx, ty;
+  physTile(lx, ly, tx, ty);
+  u8g2.updateDisplayArea(tx, ty, 1, 1);
+}
+
+// ---- Bluetooth symbol (top left): blinking while advertising, solid while connected ----
+
+void drawBtIcon(bool on) {
+  u8g2.setDrawColor(0);
+  u8g2.drawBox(0, 0, 8, 8);                  // clear the 8x8 tile (top left)
+  u8g2.setDrawColor(1);
+  if (!on) return;
+  static const uint8_t btBits[8] = { 0x08, 0x18, 0x2A, 0x1C, 0x1C, 0x2A, 0x18, 0x08 };  // Bluetooth rune
+  u8g2.drawXBM(0, 0, 8, 8, btBits);
+}
+
+bool btIconOn() {
+  return deviceConnected || ((millis() / BT_BLINK_MS) & 1);
+}
+
+// redraws and sends only the icon tile when its state changes (call often)
+void updateBtIcon() {
+  bool on = btIconOn();
+  if ((int8_t)on == btShown) return;
+  btShown = on;
+  drawBtIcon(on);
+  sendLogicalTile(0, 0);
+}
+
 // ---- turn dot: toggles filled/hollow on every full turn (flywheel: MAGNETS_PER_ROUND pulses,
 //      pulley: every pulse). Redrawn on its own tile so it keeps up with fast turns.
 #if SENSOR_MODE == SENSOR_PULLEY
@@ -1334,11 +1384,7 @@ void updateTurnDot() {
   if (turns == turnsShown) return;
   turnsShown = turns;
   drawTurnDot(turns & 1);
-  uint8_t tx = 15, ty = 0;                                        // U8G2_R0
-  if (DISPLAY_ROTATION == U8G2_R1)      { tx = 15; ty = 15; }
-  else if (DISPLAY_ROTATION == U8G2_R2) { tx = 0;  ty = 15; }
-  else if (DISPLAY_ROTATION == U8G2_R3) { tx = 0;  ty = 0;  }
-  u8g2.updateDisplayArea(tx, ty, 1, 1);
+  sendLogicalTile(15, 0);
 }
 
 // 128x128 layout (rows are right-aligned values with a small label on the left)
@@ -1355,13 +1401,13 @@ void drawRowingScreen() {
 
   if (simActive) {                       // demo mode marker
     u8g2.setFont(u8g2_font_4x6_tr);
-    u8g2.drawStr(0, 11, "SIM");
+    u8g2.drawStr(0, 16, "SIM");
   }
 
 #if ENABLE_BATTERY
-  int bat = constrain((int)battery_RA.getAverage(), 0, 127) * 116 / 127;   // leave room for the dot
-  u8g2.drawFrame(0, 0, 117, 4);
-  u8g2.drawBox(0, 0, bat + 1, 4);
+  int bat = constrain((int)battery_RA.getAverage(), 0, 127) * 106 / 127;   // leave room for icon and dot
+  u8g2.drawFrame(10, 0, 107, 4);
+  u8g2.drawBox(10, 0, bat + 1, 4);
 #endif
 
   // rowing time, or time since the pause started (white box, black digits)
@@ -1400,6 +1446,8 @@ void drawRowingScreen() {
   // turn dot (also redrawn on its own by updateTurnDot)
   turnsShown = (uint32_t)clicks / PULSES_PER_TURN;
   drawTurnDot(turnsShown & 1);
+  btShown = btIconOn();
+  drawBtIcon(btShown);
 
   u8g2.sendBuffer();
 }
@@ -1570,6 +1618,7 @@ void rowing() {
     updateMovingTime();
     pulseLogFlush();
     updateTurnDot();
+    updateBtIcon();
 
     static unsigned long lastDrawMs = 0;
     if (millis() - lastDrawMs >= (rowerIdle() ? DISPLAY_REFRESH_IDLE_MS : DISPLAY_REFRESH_ROWING_MS)) {

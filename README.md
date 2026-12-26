@@ -99,6 +99,7 @@ Other watches: add their Connect IQ product ID to `manifest.xml` (for example, r
   pause. When rowing resumes, the rowing time continues. BLE always sends the rowing (moving) time.
   The pause is detected a few seconds after the last stroke (when the stroke rate times out).
 - Rows: meters, m/s, strokes/min, strokes in this session.
+- Bluetooth symbol (top left): blinks while advertising (waiting for the watch/app), solid while connected.
 - Turn dot (top right) toggles filled/hollow on every full turn (`MAGNETS_PER_ROUND` pulses on the
   flywheel, every pulse on the pulley); it is sent to the display on its own 8x8 tile right away.
 
