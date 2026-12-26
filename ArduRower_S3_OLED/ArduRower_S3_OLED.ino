@@ -315,6 +315,48 @@ class MyServerCallbacks: public BLEServerCallbacks {
     }
 };
 
+// ---- FTMS Control Point (0x2AD9) ----------------------------------------------------------
+// Apps such as EXR send "Request Control", "Reset", "Start/Resume" and "Stop/Pause" and wait for
+// an indication "0x80, op code, result". The write is only queued here; serviceControlPoint()
+// answers it from the main loop (no indicate/notify from inside the BLE callback).
+volatile int16_t cpPendingOp = -1;           // op code waiting for an answer, -1 = none
+volatile uint8_t cpPendingParam = 0;
+
+class ControlPointCallbacks: public BLECharacteristicCallbacks {
+    void onWrite(BLECharacteristic *pCharacteristic) {
+      auto v = pCharacteristic->getValue();      // std::string (core 2.x) or String (core 3.x)
+      if (v.length() == 0) return;
+      cpPendingParam = (v.length() > 1) ? (uint8_t)v[1] : 0;
+      cpPendingOp = (uint8_t)v[0];
+    }
+};
+
+void serviceControlPoint() {
+  int16_t op = cpPendingOp;
+  if (op < 0 || !pCtrCharacteristic) return;
+  cpPendingOp = -1;
+  uint8_t param = cpPendingParam;
+
+  // 0x00 request control, 0x01 reset, 0x07 start/resume, 0x08 stop/pause: accepted.
+  // Everything else (targets, resistance, ...) is not supported by a rower without brake.
+  bool ok = (op == 0x00 || op == 0x01 || op == 0x07 || op == 0x08);
+  uint8_t resp[3] = { 0x80, (uint8_t)op, (uint8_t)(ok ? 0x01 : 0x02) };   // 0x01 success, 0x02 not supported
+  pCtrCharacteristic->setValue(resp, 3);
+  pCtrCharacteristic->indicate();
+  SerialDebug.printf("FTMS control point: op 0x%02X -> %s\n", op, ok ? "success" : "not supported");
+
+  if (!pStCharacteristic) return;            // matching Fitness Machine Status notification
+  uint8_t st[2];
+  size_t n = 0;
+  if (op == 0x01)      { st[0] = 0x01; n = 1; }                  // reset
+  else if (op == 0x07) { st[0] = 0x04; n = 1; }                  // started or resumed by the user
+  else if (op == 0x08) { st[0] = 0x02; st[1] = param ? param : 0x01; n = 2; }   // stopped (1) / paused (2)
+  if (n) {
+    pStCharacteristic->setValue(st, n);
+    pStCharacteristic->notify();
+  }
+}
+
 class MyCallbacks: public BLECharacteristicCallbacks {
     void onWrite(BLECharacteristic *pCharacteristic) {
       auto rxValue = pCharacteristic->getValue();   // std::string (core 2.x) or String (core 3.x)
@@ -371,10 +413,10 @@ void initBLE(){
     // Add the Fitness Machine Control Point characteristic 
     pCtrCharacteristic = pService->createCharacteristic(
           BLEUUID((uint16_t)FitnessMachineControlPoint),
-          BLECharacteristic::PROPERTY_WRITE 
+          BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_INDICATE   // FTMS: write + indicate
           );
     pCtrCharacteristic->addDescriptor(new BLE2902());
-    pCtrCharacteristic->setCallbacks(new MyCallbacks());
+    pCtrCharacteristic->setCallbacks(new ControlPointCallbacks());
 
     pBatCharacteristic = pService->createCharacteristic(
           BLEUUID((uint16_t)batteryLevel),
@@ -447,11 +489,26 @@ void initBLE(){
   BLEAdvertising *pAdvertising = pServer->getAdvertising();
   BLEAdvertisementData oAdvertisementData;
   {
-    static const char advRaw[] = { 0x02, 0x01, 0x06, 0x05, 0x02, 0x26, 0x18, 0x0a, 0x18 };
+    // flags | 16-bit services FTMS + Device Information | FTMS service data | complete name
+    // FTMS service data: UUID 0x1826, flags 0x01 (machine available), machine type 0x0010 (rower)
+    // (apps like EXR on Android only list FTMS devices that carry the name / machine type here)
+    char adv[31];
+    size_t n = 0;
+    static const char head[] = { 0x02, 0x01, 0x06,
+                                 0x05, 0x02, 0x26, 0x18, 0x0a, 0x18,
+                                 0x06, 0x16, 0x26, 0x18, 0x01, 0x10, 0x00 };
+    memcpy(adv, head, sizeof(head));
+    n = sizeof(head);
+    size_t nameLen = strlen(BLE_SERVICE_NAME);
+    if (n + 2 + nameLen > sizeof(adv)) nameLen = sizeof(adv) - n - 2;   // shorten a long name
+    adv[n++] = (char)(nameLen + 1);
+    adv[n++] = (nameLen == strlen(BLE_SERVICE_NAME)) ? 0x09 : 0x08;     // complete / shortened name
+    memcpy(adv + n, BLE_SERVICE_NAME, nameLen);
+    n += nameLen;
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-    oAdvertisementData.addData(String(advRaw, sizeof(advRaw)));
+    oAdvertisementData.addData(String(adv, n));
 #else
-    oAdvertisementData.addData(std::string(advRaw, sizeof(advRaw)));
+    oAdvertisementData.addData(std::string(adv, n));
 #endif
   }
   //oAdvertisementData.addData(std::string{ 0x01, 0xFC});
@@ -754,6 +811,7 @@ void row_start() {
   while (clicks == 0) {
     pulseLogFlush();
     updateBtIcon();
+    serviceControlPoint();
     if (deviceConnected && !oldDeviceConnected) oldDeviceConnected = true;   // watch connected while waiting
     if (!deviceConnected && oldDeviceConnected) {  // watch disconnected while waiting: advertise again
       pServer->startAdvertising();
@@ -1619,6 +1677,7 @@ void rowing() {
     pulseLogFlush();
     updateTurnDot();
     updateBtIcon();
+    serviceControlPoint();
 
     static unsigned long lastDrawMs = 0;
     if (millis() - lastDrawMs >= (rowerIdle() ? DISPLAY_REFRESH_IDLE_MS : DISPLAY_REFRESH_ROWING_MS)) {
